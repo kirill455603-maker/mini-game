@@ -2,6 +2,7 @@ extends "res://factory.gd"
 
 # A wave is one customer's order. Buildings, buffers, work in progress and
 # already travelling shipments survive the transition to the next customer.
+enum { METALLURGY, FARMING, ELECTRONICS, CHEMICALS, AUTOMOBILES, LOGISTICS }
 const MODES = ["classic", "calm", "hard", "daily", "weekly", "campaign"]
 const UPGRADES = ["route", "truck", "storage", "power", "express"]
 const CLIENTS = ["Верфь", "Депо", "Порт", "Арсенал", "НИИ", "Карьер"]
@@ -46,10 +47,14 @@ func _init(mode_name := "classic", seed_value := 1, region_id := 0):
 	map_seed = seed_value
 	region = clampi(region_id, 0, 5)
 	if mode == "hard": capacity = 2
+	elif region == CHEMICALS: capacity = 3
 	var rng = _random(0)
 	_generate_map(rng)
 	ore_rate = rng.randf_range(0.94,1.12)
 	sand_rate = rng.randf_range(0.94,1.12)
+	if region == FARMING:
+		ore_rate *= 1.35
+		sand_rate *= 1.35
 	_begin_order()
 
 func _random(index: int) -> RandomNumberGenerator:
@@ -104,12 +109,14 @@ func _begin_order():
 			for n in mini(wave-4,3):
 				var item = goods.pop_at(rng.randi_range(0,goods.size()-1))
 				target[item] = rng.randi_range(2,4) + wave/9
-			if wave % 2 == 1:
-				target[BOT] += 2
-				event_text = "Срочный заказ • +2 к сборке"
-			elif rng.randi_range(0,1) or mode == "hard":
-				slow_traffic = true
-				event_text = "Ремонт дорог • время в пути +25%"
+			_order_event(rng)
+	match region:
+		FARMING:
+			for k in target: target[k] += 1
+		ELECTRONICS:
+			if wave >= 3: target[GLASS] = target.get(GLASS,0) + 2
+		AUTOMOBILES:
+			if wave >= 4: target[BOT] += 2
 	for k in target: stock[DEPOT][k] = 0
 	for i in routes.keys():
 		if not valid(i,routes[i]): routes.erase(i)
@@ -122,6 +129,19 @@ func _begin_order():
 		for j in 3:
 			choices.append(options.pop_at(rng.randi_range(0,options.size()-1)))
 
+func _order_event(rng: RandomNumberGenerator):
+	match rng.randi_range(0,2):
+		0:
+			target[BOT] += 2
+			event_text = "Срочный заказ • +2 к сборке"
+		1:
+			slow_traffic = true
+			event_text = "Ремонт дорог • время в пути +25%"
+		2:
+			var item = [BAR,GEAR,GLASS][rng.randi_range(0,2)]
+			target[item] = target.get(item,0)+2
+			event_text = "Допоставка • +2 детали"
+
 func _deadline() -> float:
 	if mode == "calm": return 0
 	# Conservatively budget for a cold start, dispatch and a manual route
@@ -133,7 +153,18 @@ func _deadline() -> float:
 	var slack = maxf(1, 10 - wave)
 	if mode == "hard": slack -= 4
 	if slow_traffic: slack += 2
-	return ceilf(cold_start + need + slack)
+	if region == LOGISTICS: slack += 5
+	var deadline = cold_start + need + slack
+	if wave > 7 and mode in ["classic","hard"]:
+		# Tighten the margin towards the physical dispatch bottleneck. Higher
+		# waves reward storage, automated bypasses and parallel transport.
+		var units = 0
+		for n in target.values(): units += n
+		var reserve = 5.0 if mode == "hard" else 8.0
+		var floor_time = _dispatch_period() * units + reserve
+		var pressure = 0.21 if mode == "hard" else 0.13
+		deadline = floor_time + (deadline-floor_time)*exp(-pressure*(wave-7))
+	return ceilf(deadline)
 
 func choose(index: int) -> bool:
 	if index < 0 or index >= choices.size(): return false
@@ -157,7 +188,7 @@ func unlink(a: int) -> bool:
 	return routes.erase(a)
 
 func speed_up(i: int):
-	if wave >= 4 and i in active and i != DEPOT and choices.is_empty():
+	if not won() and not lost() and wave >= 4 and i in active and i != DEPOT and choices.is_empty():
 		boost = -1 if boost == i else i
 
 func won() -> bool:
@@ -203,7 +234,19 @@ func blocked(i: int) -> bool:
 
 func _travel(a: int,b: int) -> float:
 	var distance = positions[a].distance_to(positions[b])
-	return distance * (1.25 if slow_traffic else 1.0)/(240.0 * express)
+	var speed = 180.0 if region == LOGISTICS else 240.0
+	return distance * (1.25 if slow_traffic else 1.0)/(speed * express)
+
+func _dispatch_period() -> float:
+	return 1.15 if region == LOGISTICS else 0.85
+
+func _rate(i: int) -> float:
+	var rate = ore_rate if i == ORE else (sand_rate if i == SAND else 1.0)
+	if region == ELECTRONICS and i == GEAR: rate *= 1.3
+	if region == AUTOMOBILES and i == BOT: rate *= 0.82
+	# A reaction cycle alternates high yield and cooler recovery phases.
+	if region == CHEMICALS: rate *= 1.3 if fmod(total_time,16.0) < 8.0 else 0.7
+	return rate * power * (2 if boost == i else 1)
 
 func _receive(dt: float):
 	for j in range(cargo.size()-1,-1,-1):
@@ -214,8 +257,8 @@ func _receive(dt: float):
 			cargo.remove_at(j)
 	if load_size() == 0: return
 	dispatch += dt
-	if dispatch < 0.85: return
-	dispatch -= 0.85
+	if dispatch < _dispatch_period(): return
+	dispatch -= _dispatch_period()
 	for i in target:
 		if stock[DEPOT][i] > 0:
 			stock[DEPOT][i] -= 1
@@ -232,8 +275,7 @@ func _produce(dt: float):
 		if full(i,b) or 0 in stock[i].values():
 			stalled_time += dt
 			continue
-		var rate = ore_rate if i == ORE else (sand_rate if i == SAND else 1.0)
-		progress[i] = minf(1.0,progress[i] + dt * rate * power * (2 if boost == i else 1) / TIMES[i])
+		progress[i] = minf(1.0,progress[i] + dt * _rate(i) / TIMES[i])
 		if progress[i] < 1.0: continue
 		if pending(i,b) >= trucks:
 			stalled_time += dt

@@ -48,14 +48,22 @@ func gesture(sim):
 		sim.speed_up(F.BOT)
 
 func invariant(sim):
-	check(sim.routes.size() <= sim.route_limit, "Overspent routes")
+	check(sim.routes.size() + sim.bypasses().size() <= sim.route_limit, "Overspent routes")
 	check(sim.efficiency() >= 0 and sim.efficiency() <= 100, "Efficiency out of bounds")
 	for kind in sim.target:
 		check(kind in sim.active and sim.target[kind] > 0, "Inaccessible demand")
 		check(sim.count[kind] >= 0 and sim.count[kind] <= sim.target[kind], "Demand exceeded")
+	var reserved = sim.load_size()
 	for i in sim.active:
-		for n in sim.stock[i].values():
-			check(n >= 0 and n <= sim.capacity, "Invalid stock at %d" % i)
+		for k in sim.stock[i]:
+			var n = sim.stock[i][k]
+			var incoming = sim.pending(k, i)
+			check(n >= 0 and n + incoming <= sim.capacity, "Invalid stock at %d" % i)
+			check(incoming <= sim.trucks, "Vehicle budget exceeded")
+			if i == F.DEPOT:
+				reserved += incoming
+				check(sim.count[k] + n + incoming <= sim.target[k], "Overdelivery")
+	check(reserved <= sim.capacity, "Depot overflow")
 	for c in sim.cargo:
 		check(c.a in sim.active and c.b in sim.active and c.t >= 0 and c.t < 1, "Invalid shipment")
 
@@ -77,6 +85,8 @@ func select_upgrade(sim, n: int):
 	if sim.choices.is_empty(): return
 	var snapshot = sim.snapshot().duplicate(true)
 	advance(sim, 60)
+	check(not sim.choose(-1) and not sim.choose(sim.choices.size()), "Invalid upgrade accepted")
+	check(not sim.unlink(F.ORE), "Edited routes during upgrade selection")
 	check(sim.snapshot() == snapshot, "Clock or cargo changed during upgrade selection")
 	var chosen = n % sim.choices.size()
 	var id = sim.choices[chosen]
@@ -86,20 +96,27 @@ func select_upgrade(sim, n: int):
 	var capacity = sim.capacity
 	sim.choose(chosen)
 	check(sim.choices.is_empty(), "Selection did not resume simulation")
+	if id == "truck": check(sim.trucks > snapshot.trucks, "Truck upgrade ineffective")
+	if id == "power": check(sim.power > snapshot.power, "Power upgrade ineffective")
+	if id == "express": check(sim.express > snapshot.express, "Speed upgrade ineffective")
 	if id == "storage": check(sim.capacity > capacity, "Storage upgrade ineffective")
 	if id == "route": check(sim.route_limit > slots, "Route upgrade ineffective")
 
-func play(mode: String, map_seed: int, n: int, gesture_frames: int):
-	var sim = Network.new(mode, map_seed, 0)
+func play(mode: String, map_seed: int, n: int, gesture_frames: int, region := 0):
+	var sim = Network.new(mode, map_seed, region)
+	check(sim.region == region, "Incorrect region")
 	for i in n:
 		if i: select_upgrade(sim, i + map_seed)
 		advance_order(sim, gesture_frames)
 		if sim.lost() or sim.orders <= i: return
 	if mode in ["campaign", "daily", "weekly"]:
 		check(sim.won() and not sim.lost(), "Missing final victory: " + mode)
+		var complete = sim.snapshot()
+		advance(sim, 240)
+		check(sim.snapshot() == complete, "Simulation advanced after victory")
 	else:
 		check(not sim.won(), "Unexpected end of endless mode: " + mode)
-	if map_seed == 1: print(mode, ": ", sim.orders, " orders, score ", sim.score, ", efficiency ", sim.efficiency(), "%")
+	if map_seed == 1: print(mode, " #", region, ": ", sim.orders, " orders, score ", sim.score, ", efficiency ", sim.efficiency(), "%")
 
 func generation():
 	var maps = {}
@@ -118,7 +135,14 @@ func generation():
 				if i >= j: continue
 				var sep = (sim.positions[j] - p).abs()
 				check(sep.x >= 176 or sep.y >= 182, "Overlapping hit targets, seed %s" % value)
-	check(maps.size() > 1, "All maps identical")
+		# Keep all routes clear of unrelated buildings even before they unlock.
+		for edge in [[0,1],[1,2],[3,4],[2,5],[4,5],[1,6],[2,6],[4,6],[5,6]]:
+			for k in sim.positions:
+				if k in edge: continue
+				var p = sim.positions[k]
+				var q = Geometry2D.get_closest_point_to_segment(p,sim.positions[edge[0]],sim.positions[edge[1]])
+				check(p.distance_to(q) > 126, "Building obscures a route")
+	check(maps.size() > 1 and demand.size() > 1, "All maps or orders identical")
 	print("128 seeds: ", maps.size(), " layouts, ", demand.size(), " first-order variants")
 
 func routing():
@@ -178,6 +202,18 @@ func persistence():
 		if not sim.cargo.is_empty(): break
 		advance(sim, 1)
 	check(not sim.cargo.is_empty(), "Save should contain moving cargo")
+	var initial = sim.snapshot()
+	for key in ["stock", "routes", "positions", "cargo", "choices", "version"]:
+		var corrupt = sim.snapshot()
+		match key:
+			"stock": corrupt.stock[F.BAR][F.ORE] = -1
+			"routes": corrupt.routes[F.ORE] = F.DEPOT
+			"positions": corrupt.positions.erase(F.ORE)
+			"cargo": corrupt.cargo[0].duration = 0.0
+			"choices": corrupt.choices = ["truck", "power", "unknown"]
+			"version": corrupt.version += 1
+		check(not sim.restore(corrupt), "Malformed save accepted: " + key)
+		check(initial == sim.snapshot(), "Invalid save altered live state")
 	var restored = disk_copy(sim)
 	advance(sim, 3600)
 	advance(restored, 3600)
@@ -197,10 +233,11 @@ func _init():
 	routing()
 	deadlines()
 	persistence()
-	play("campaign", 1, 6, 60)
+	for region in 6:
+		for value in [1, 729, 9221]: play("campaign", value, 6, 60, region)
 	play("classic", 1, 7, 60)
 	play("calm", 1, 7, 72)
-	play("hard", 1, 6, 45)
+	play("hard", 1, 7, 45)
 	play("weekly", 1, 9, 60)
 	for value in range(1, 17): play("daily", value, 6, 60)
 	check(upgrades.size() == UPGRADES.size(), "Missing upgrade coverage: %s" % str(upgrades))
