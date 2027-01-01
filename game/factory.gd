@@ -48,7 +48,7 @@ func _init(level: int):
 		var n = stage - ORDERS.size()
 		var amount = 8 + n / 3
 		target = {BOT: amount, BAR: 3 + n % 4, GEAR: 5 - n % 3, GLASS: 4 + n % 3}
-		limit = maxf(31, 38 - n * 0.7) + (amount - 8) * 1.95
+		limit = maxf(37, 41 - n * 0.4) + (amount - 8) * 2.0
 	for i in active:
 		progress[i] = 0.0
 		stock[i] = {}
