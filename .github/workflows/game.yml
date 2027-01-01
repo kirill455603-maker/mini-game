@@ -13,3 +13,19 @@ jobs:
           use-dotnet: false
           include-templates: false
       - run: godot --version
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - run: gradle -p mobile assembleDebug --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potok-debug
+          path: mobile/build/outputs/apk/debug/*.apk
