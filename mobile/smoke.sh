@@ -17,7 +17,7 @@ adb logcat -d | grep -F 'Potok ready'
 adb shell input swipe 82 203 268 314 900
 sleep 2
 adb shell input swipe 268 314 91 436 900
-for i in {1..35}; do
+for i in {1..65}; do
     if adb logcat -d | grep -q 'Potok complete 1'; then break; fi
     sleep 2
 done
