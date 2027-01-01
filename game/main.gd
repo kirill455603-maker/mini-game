@@ -52,6 +52,7 @@ func _ready():
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	start(unlocked)
+	print("Potok ready")
 
 func _layout():
 	position = (get_viewport_rect().size - Vector2(720,1280))/2
