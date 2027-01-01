@@ -203,12 +203,18 @@ func persistence():
 		advance(sim, 1)
 	check(not sim.cargo.is_empty(), "Save should contain moving cargo")
 	var initial = sim.snapshot()
-	for key in ["stock", "routes", "positions", "cargo", "choices", "version"]:
+	for key in ["stock", "reservation", "routes", "positions", "overlap", "cargo",
+			"progress", "boost", "allowance", "choices", "version"]:
 		var corrupt = sim.snapshot()
 		match key:
 			"stock": corrupt.stock[F.BAR][F.ORE] = -1
+			"reservation": corrupt.stock[F.BAR][F.ORE] = sim.capacity
 			"routes": corrupt.routes[F.ORE] = F.DEPOT
 			"positions": corrupt.positions.erase(F.ORE)
+			"overlap": corrupt.positions[F.BAR] = corrupt.positions[F.ORE]
+			"progress": corrupt.progress[F.ORE] = NAN
+			"boost": corrupt.boost = F.DEPOT
+			"allowance": corrupt.route_limit += 1
 			"cargo": corrupt.cargo[0].duration = 0.0
 			"choices": corrupt.choices = ["truck", "power", "unknown"]
 			"version": corrupt.version += 1
@@ -237,8 +243,12 @@ func _init():
 		for value in [1, 729, 9221]: play("campaign", value, 6, 60, region)
 	play("classic", 1, 7, 60)
 	play("calm", 1, 7, 72)
-	play("hard", 1, 7, 45)
-	play("weekly", 1, 9, 60)
+	# Play each generated layout under one of two constraint sets. Interleave
+	# demanding early shifts with the full nine-order weekly challenge.
+	for value in range(1, 129):
+		if value % 2: play("hard", value, 7, 45)
+		else: play("weekly", value, 9, 60)
+	print("Played 64 hard and 64 weekly seeds")
 	for value in range(1, 17): play("daily", value, 6, 60)
 	check(upgrades.size() == UPGRADES.size(), "Missing upgrade coverage: %s" % str(upgrades))
 	var us_per_step = float(Time.get_ticks_usec() - start) / maxi(1, ticks)

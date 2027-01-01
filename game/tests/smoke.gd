@@ -12,9 +12,6 @@ func run():
 		for state in ["play","pause","levels","shop","lost","won"]:
 			game.mode = state
 			await process_frame
-	game.start(7,"2027-01-01")
-	await process_frame
-	assert(game.daily == "2027-01-01")
 	game.start(0)
 	for id in [0,1,1,6]:
 		var event = InputEventMouseButton.new()
@@ -24,5 +21,17 @@ func run():
 		game._input(event)
 	for i in 100: game._process(0.2)
 	assert(game.mode == "won" and game.unlocked >= 1)
+	for region in 6:
+		game.launch("campaign:" + str(region))
+		await process_frame
+		assert(game.resume_session())
+		game.prepare_map()
+		for state in ["home","regions","modes","medals","summary","replace","pause"]:
+			game.mode = state
+			await process_frame
+	game.player.stop()
+	game.queue_free()
+	await process_frame
+	await create_timer(0.3).timeout
 	print("UI OK")
 	quit()

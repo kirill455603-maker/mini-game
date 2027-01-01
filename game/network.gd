@@ -308,20 +308,29 @@ func restore(data: Dictionary) -> bool:
 	if data.get("version") != 1: return false
 	for key in SAVE_KEYS:
 		if not data.has(key) or typeof(data[key]) != typeof(get(key)): return false
+		if typeof(data[key]) == TYPE_FLOAT and not is_finite(data[key]): return false
 	if data.mode not in MODES or data.region < 0 or data.region > 5: return false
 	if data.wave < 1 or data.orders not in [data.wave-1,data.wave]: return false
 	if data.capacity < 1 or data.trucks < 1 or data.power <= 0 or data.express <= 0: return false
 	if data.elapsed < 0 or data.limit < 0 or data.total_time < 0: return false
+	if data.extra_routes not in range(4) or data.route_limit != data.active.size()-1 + data.extra_routes: return false
+	if data.boost != -1 and (data.wave < 4 or data.boost == DEPOT or data.boost not in data.active): return false
 	if data.target.is_empty() or data.choices.size() not in [0,3]: return false
 	for key in data.choices:
 		if key not in UPGRADES: return false
 	var expected = []
 	for i in UNLOCKS.size():
 		if typeof(data.positions.get(i)) != TYPE_VECTOR2: return false
+		var p = data.positions[i]
+		if not p.is_finite() or not Rect2(95,380,530,530).has_point(p): return false
+		for j in i:
+			var delta = (p - data.positions[j]).abs()
+			if delta.x < 218 and delta.y < 218: return false
 		if UNLOCKS[i] > data.wave: continue
 		expected.append(i)
 		if typeof(data.stock.get(i)) != TYPE_DICTIONARY: return false
 		if typeof(data.count.get(i)) != TYPE_INT or typeof(data.progress.get(i)) != TYPE_FLOAT: return false
+		if not is_finite(data.progress[i]) or data.progress[i] < 0 or data.progress[i] > 1: return false
 		var keys = data.target.keys() if i == DEPOT else INPUTS[i]
 		if data.stock[i].size() != keys.size(): return false
 		for k in keys:
@@ -336,10 +345,21 @@ func restore(data: Dictionary) -> bool:
 		if data.count[k] < 0 or data.count[k] > data.target[k]: return false
 	for a in data.routes:
 		if not _saved_route(data,a,data.routes[a]): return false
+	# Reserve space for every shipment, including trucks whose route has
+	# since been removed. No item can be dispatched beyond the order.
+	var reservations = data.stock.duplicate(true)
 	for c in data.cargo:
 		if typeof(c) != TYPE_DICTIONARY or not _saved_route(data,c.get("a"),c.get("b")): return false
 		if typeof(c.get("duration")) != TYPE_FLOAT or c.duration <= 0: return false
 		if typeof(c.get("t")) != TYPE_FLOAT or c.t < 0 or c.t >= 1: return false
+		if not is_finite(c.t) or not is_finite(c.duration): return false
+		reservations[c.b][c.a] += 1
+		if reservations[c.b][c.a] > data.capacity: return false
+	var depot_size = 0
+	for k in data.target:
+		if reservations[DEPOT][k] > data.target[k] - data.count[k]: return false
+		depot_size += reservations[DEPOT][k]
+	if depot_size > data.capacity: return false
 	var copy = data.duplicate(true)
 	for key in SAVE_KEYS: set(key,copy[key])
 	return true
