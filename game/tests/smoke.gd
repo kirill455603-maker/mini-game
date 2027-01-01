@@ -21,6 +21,23 @@ func run():
 		game._input(event)
 	for i in 100: game._process(0.2)
 	assert(game.mode == "won" and game.unlocked >= 1)
+	game.act("home")
+	game.act("modes")
+	game.act("classic")
+	assert(game.mode == "play" and game.network)
+	game.sim.link(0,1)
+	game.sim.link(1,6)
+	for j in 100: game._process(0.2)
+	assert(game.mode == "upgrade")
+	await process_frame
+	game.act("home")
+	game.act("resume")
+	assert(game.mode == "upgrade")
+	game.act("pick0")
+	assert(game.mode == "play" and game.sim.wave == 2)
+	await process_frame
+	game.act("stop")
+	assert(game.mode == "summary" and not FileAccess.file_exists(game.SLOT))
 	for region in 6:
 		game.launch("campaign:" + str(region))
 		await process_frame

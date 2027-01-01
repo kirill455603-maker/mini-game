@@ -161,7 +161,7 @@ func _deadline() -> float:
 		var units = 0
 		for n in target.values(): units += n
 		var reserve = 5.0 if mode == "hard" else 8.0
-		var floor_time = _dispatch_period() * units + reserve
+		var floor_time = dispatch_period() * units + reserve
 		var pressure = 0.21 if mode == "hard" else 0.13
 		deadline = floor_time + (deadline-floor_time)*exp(-pressure*(wave-7))
 	return ceilf(deadline)
@@ -237,7 +237,7 @@ func _travel(a: int,b: int) -> float:
 	var speed = 180.0 if region == LOGISTICS else 240.0
 	return distance * (1.25 if slow_traffic else 1.0)/(speed * express)
 
-func _dispatch_period() -> float:
+func dispatch_period() -> float:
 	return 1.15 if region == LOGISTICS else 0.85
 
 func _rate(i: int) -> float:
@@ -257,8 +257,8 @@ func _receive(dt: float):
 			cargo.remove_at(j)
 	if load_size() == 0: return
 	dispatch += dt
-	if dispatch < _dispatch_period(): return
-	dispatch -= _dispatch_period()
+	if dispatch < dispatch_period(): return
+	dispatch -= dispatch_period()
 	for i in target:
 		if stock[DEPOT][i] > 0:
 			stock[DEPOT][i] -= 1

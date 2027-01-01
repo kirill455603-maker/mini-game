@@ -159,6 +159,7 @@ func _notification(what):
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if mode == "pause": mode = "play"
 		elif mode == "play": mode = "pause"
+		elif mode == "finish": mode = "pause"
 		elif mode in ["shop","levels","regions","medals","replace","summary","modes"]: mode = "home"
 		drag = -1
 
@@ -202,7 +203,7 @@ func act(key: String):
 	drag = -1
 	sound(420)
 	match key:
-		"pause","shop","levels","play","regions","medals","modes": mode = key
+		"pause","shop","levels","play","regions","medals","modes","finish": mode = key
 		"home":
 			checkpoint()
 			mode = "home"
@@ -245,7 +246,7 @@ func act(key: String):
 	actions.clear()
 
 func launch(key: String):
-	open_network(key.get_slice(":",0),int(key.get_slice(":",1)))
+	open_network(key.get_slice(":",0),int(key.get_slice(":",1)) if ":" in key else 0)
 	prepare_map()
 
 func prepare_map():
@@ -287,6 +288,10 @@ func _draw():
 	if not sim: return
 	actions.clear()
 	draw_rect(Rect2(-position,get_viewport_rect().size),Color("142f44") if polar else INK)
+	if mode != "play":
+		overlay()
+		draw_notice()
+		return
 	for x in range(24,720,32):
 		for y in range(296,1010,32):
 			draw_circle(Vector2(x,y),2,Color("3c5669") if polar else Color("27374a"))
@@ -318,6 +323,7 @@ func _draw():
 			box(Rect2(x0+5,241,(w-14)*sim.count[k]/sim.target[k],7),COLORS[k],4)
 		x0 += w
 	if network:
+		if sim.wave >= 2: customer()
 		for a in sim.bypasses(): draw_dashed_line(pos[a],pos[6],COLORS[a],8,13)
 	for a in sim.routes: belt(a,sim.routes[a])
 	for c in sim.cargo:
@@ -340,7 +346,9 @@ func _draw():
 	for i in sim.active: machine(i)
 	for p in particles: draw_circle(p[0],p[2]*8,p[3])
 	hints()
-	if mode != "play": overlay()
+	draw_notice()
+
+func draw_notice():
 	if message_time > 0:
 		box(Rect2(27,1140,666,82),PAPER,20)
 		label(message,Vector2(360,1181),24,INK,0,622)
@@ -432,10 +440,18 @@ func network_hints():
 				"Завершите сборку, затем переключите цеха."]
 			if sim.count[5] >= sim.target[5]:
 				info[1] = "Отправьте оставшиеся товары на склад."
+	if sim.blocked(6):
+		info[1] = "Склад заполнен. Дождитесь отгрузки."
+	elif sim.wave>1 and fmod(clock,8.0) > 5.5:
+		for i in sim.routes:
+			if sim.blocked(i):
+				info[1] = "%s: очередь. Проверьте получателя." % g[i]
+				break
 	if drag>=0:
 		var allowed = []
 		for i in sim.active:
 			if sim.valid(drag,i): allowed.append(g[i])
+		if not allowed: allowed.append("нет заказов")
 		info = ["%s → %s" % [g[drag],", ".join(allowed)],"Отпустите на пустом поле, чтобы снять линию."]
 	label("%s   •   Линии %d/%d   •   %d очков" % [sim.consumer,sim.routes.size()+sim.bypasses().size(),sim.route_limit,sim.score],Vector2(62,1080),24,LIME,1,600)
 	for j in 2: label(info[j],Vector2(62,1130+j*40),25,PAPER,1,597)
@@ -448,7 +464,7 @@ func overlay():
 	var heading = {"pause":"Пауза","won":"Заказ готов!","lost":"Время вышло",
 		"levels":"Обучение","shop":"Мастерская","home":"Ваш завод","regions":"Кампания",
 		"upgrade":"Выберите улучшение","summary":"Итоги партии","modes":"Новая партия",
-		"medals":"Достижения","replace":"Новая сеть?"}[mode]
+		"medals":"Достижения","finish":"Завершить?", "replace":"Новая сеть?"}[mode]
 	label(heading,Vector2(360,278),46,PAPER,0,550)
 	match mode:
 		"home":
@@ -456,7 +472,7 @@ func overlay():
 			var active_save = FileAccess.file_exists(SLOT)
 			if active_save: menu_button("resume",503,"Продолжить сеть",true)
 			else: menu_button("classic",503,"Классика",true)
-			menu_button("modes",605,"Новая партия")
+			menu_button("modes",605,"Все режимы")
 			menu_button("regions",707,"Кампания   •   %d / 6" % regions)
 			menu_button("levels",809,"Обучение")
 			menu_button("medals",911,"Достижения   •   %d / 8" % medals.size())
@@ -468,7 +484,8 @@ func overlay():
 				var y = 350+j*127
 				button(key,Rect2(92,y,536,109),"")
 				label(MODES[key],Vector2(360,y+35),30,PAPER)
-				var extra = "  •  %d очков" % records[key] if key in records else ""
+				var row = key+str(challenge_seed(key)) if key in ["daily","weekly"] else key
+				var extra = "  •  %d очков" % records[row] if row in records else ""
 				label(notes[j]+extra,Vector2(360,y+76),23,MUTE)
 				j+=1
 			menu_button("home",1013,"Назад")
@@ -483,6 +500,11 @@ func overlay():
 				if key in records: detail += "   •   %d очков" % records[key]
 				label(detail,Vector2(202,y+67),22,MUTE,1,400)
 			menu_button("home",1013,"Назад")
+		"finish":
+			label("Сохранение этой партии будет удалено.",Vector2(360,482),27,PAPER,0,550)
+			label("Очки и достижения останутся.",Vector2(360,545),25,MUTE)
+			menu_button("play",708,"Продолжить игру",true)
+			menu_button("stop",832,"Завершить и подвести итоги")
 		"replace":
 			label("Текущая сеть будет заменена.",Vector2(360,463),29)
 			label("Рекорды и достижения сохранятся.",Vector2(360,520),25,MUTE)
@@ -499,7 +521,7 @@ func overlay():
 			menu_button("home",515,"Сохранить и выйти" if network else "Главное меню")
 			menu_button("sound",639,"Звук  •  " + ("вкл" if sounds else "выкл"))
 			if network:
-				menu_button("stop",763,"Завершить партию")
+				menu_button("finish",763,"Завершить партию")
 				label("КПД %d%%  •  Доставлено %d" % [sim.efficiency(),sim.shipped],Vector2(360,928),25,LIME)
 			else: menu_button("retry",763,"Начать заново")
 		"upgrade":
@@ -551,3 +573,25 @@ func overlay():
 				menu_button("restore",807,"Восстановить покупки",false,not busy)
 			else: label("Покупки недоступны",Vector2(360,765),27,MUTE)
 			menu_button("home",979,"Назад")
+
+# Dispatch is automatic. Put the customer on a free plot beside the warehouse.
+func customer():
+	var plots = []
+	for x in [116,360,604]:
+		for y in [400,646,892]:
+			var p = Vector2(x,y)
+			var free = true
+			for i in pos:
+				if pos[i].distance_to(p)<150: free = false
+			if free: plots.append(p)
+	if plots.is_empty(): return
+	var target = plots[sim.wave%plots.size()]
+	var v = target - pos[6]
+	draw_dashed_line(pos[6],target,Color("768aa2"),5,9)
+	for k in sim.target:
+		if sim.stock[6][k] > 0:
+			truck(k,pos[6].lerp(target,sim.dispatch/sim.dispatch_period()),v.angle(),0.93)
+			break
+	box(Rect2(target-Vector2(76,68),Vector2(152,136)),Color("192739"),28)
+	building(7,target+Vector2(0,-17),0.84)
+	label(sim.consumer,target+Vector2(0,39),23,MUTE,0,142)

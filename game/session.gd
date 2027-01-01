@@ -31,18 +31,18 @@ var regions := 1
 var next_save := 0.0
 var finished := false
 var pending := ""
-var last_region := 0
+
+
+func challenge_seed(kind: String) -> int:
+	var day = int(Time.get_unix_time_from_system()/86400)
+	return day if kind=="daily" else (day+3)/7
 
 func open_network(kind: String, region_id := 0, snapshot := {}) -> bool:
-	var key = randi()
-	var day = int(Time.get_unix_time_from_system()/86400)
-	if kind=="daily": key = day
-	if kind=="weekly": key = (day+3)/7
+	var key = challenge_seed(kind) if kind in ["daily","weekly"] else randi()
 	var model = Network.new(kind,key,region_id)
 	if snapshot and not model.restore(snapshot): return false
 	sim = model
 	pos = sim.positions
-	last_region = sim.region
 	mode = "upgrade" if sim.choices else "play"
 	network = true
 	finished = false
