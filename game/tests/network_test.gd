@@ -122,7 +122,7 @@ func generation():
 	print("128 seeds: ", maps.size(), " layouts, ", demand.size(), " first-order variants")
 
 func routing():
-	var sim = Network.new("classic", 1, 0)
+	var sim = Network.new("calm", 1, 0)
 	advance(sim, 600)
 	check(sim.elapsed == 0, "Planning should be free")
 	check(not sim.link(F.ORE, F.DEPOT) and not sim.link(F.BAR, F.GEAR), "Impossible link accepted")

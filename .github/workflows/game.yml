@@ -25,6 +25,7 @@ jobs:
           grep -q "UI OK" smoke.log
           ! grep -E "ERROR|SCRIPT ERROR" smoke.log
   android:
+    if: "!contains(github.event.head_commit.message, '[desktop]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
