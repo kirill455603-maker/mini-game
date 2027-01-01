@@ -1,0 +1,25 @@
+extends SceneTree
+
+func _init():
+	run.call_deferred()
+
+func run():
+	var game = load("res://main.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	for i in 10:
+		game.start(i)
+		for state in ["play","pause","levels","shop","lost","won"]:
+			game.mode = state
+			await process_frame
+	game.start(0)
+	for id in [0,1,1,6]:
+		var event = InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = game.pos[id] + game.position
+		event.pressed = game.drag == -1
+		game._input(event)
+	for i in 100: game._process(0.2)
+	assert(game.mode == "won" and game.unlocked >= 1)
+	print("UI OK")
+	quit()
