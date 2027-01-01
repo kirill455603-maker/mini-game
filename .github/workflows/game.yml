@@ -13,6 +13,7 @@ jobs:
           use-dotnet: false
           include-templates: false
       - run: godot --version
+      - run: godot --headless --path game --script tests/factory_test.gd
   android:
     runs-on: ubuntu-latest
     steps:
