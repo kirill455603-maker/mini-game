@@ -1,0 +1,212 @@
+extends SceneTree
+
+# The player below reads visible state only. It never writes to the model.
+const Network = preload("res://network.gd")
+const F = preload("res://factory.gd")
+const DT = 1.0 / 60.0
+const UPGRADES = ["route", "truck", "storage", "power", "express"]
+const SAVE_PATH = "user://network-qa.bin"
+
+var failures := 0
+var ticks := 0
+var upgrades := {}
+var orders_played := 0
+
+func check(ok: bool, why: String):
+	if not ok:
+		if failures < 12:
+			printerr("NETWORK QA: ", why)
+		failures += 1
+
+func advance(sim, frames: int):
+	for frame in frames:
+		sim.step(DT)
+	ticks += frames
+
+func need(sim, kind: int) -> bool:
+	return sim.count.get(kind, 0) < sim.target.get(kind, 0)
+
+func gesture(sim):
+	# Send parts to assembly first. When the order counter fills, redirect
+	# intermediate goods to the depot. Make at most one gesture per decision.
+	var building = need(sim, F.BOT)
+	var pressing = building or need(sim, F.GEAR)
+	var plan = {
+		F.ORE: F.BAR,
+		F.BAR: F.GEAR if pressing else F.DEPOT,
+		F.SAND: F.GLASS,
+		F.GEAR: F.BOT if building else F.DEPOT,
+		F.GLASS: F.BOT if building else F.DEPOT,
+		F.BOT: F.DEPOT,
+	}
+	for a in plan:
+		var b = plan[a]
+		if sim.routes.get(a) != b and sim.valid(a, b):
+			check(sim.link(a, b), "Valid link rejected: %s to %s" % [a, b])
+			return
+	if building and sim.boost != F.BOT:
+		sim.speed_up(F.BOT)
+
+func invariant(sim):
+	check(sim.routes.size() <= sim.route_limit, "Overspent routes")
+	check(sim.efficiency() >= 0 and sim.efficiency() <= 100, "Efficiency out of bounds")
+	for kind in sim.target:
+		check(kind in sim.active and sim.target[kind] > 0, "Inaccessible demand")
+		check(sim.count[kind] >= 0 and sim.count[kind] <= sim.target[kind], "Demand exceeded")
+	for i in sim.active:
+		for n in sim.stock[i].values():
+			check(n >= 0 and n <= sim.capacity, "Invalid stock at %d" % i)
+	for c in sim.cargo:
+		check(c.a in sim.active and c.b in sim.active and c.t >= 0 and c.t < 1, "Invalid shipment")
+
+func advance_order(sim, gesture_frames: int):
+	var before = sim.orders
+	var before_score = sim.score
+	for turn in 120:
+		gesture(sim)
+		advance(sim, gesture_frames)
+		invariant(sim)
+		if sim.lost() or sim.orders != before: break
+	check(sim.orders == before + 1, "Unsolved %s seed %s wave %s: %s of %s, routes %s, %.1f / %.1f s"
+		% [sim.mode, sim.map_seed, sim.wave, sim.count, sim.target, sim.routes, sim.elapsed, sim.limit])
+	check(sim.score > before_score, "No points earned for completing an order")
+	orders_played += sim.orders - before
+
+func select_upgrade(sim, n: int):
+	check(not sim.choices.is_empty(), "Missing upgrade after order")
+	if sim.choices.is_empty(): return
+	var snapshot = sim.snapshot().duplicate(true)
+	advance(sim, 60)
+	check(sim.snapshot() == snapshot, "Clock or cargo changed during upgrade selection")
+	var chosen = n % sim.choices.size()
+	var id = sim.choices[chosen]
+	check(id in UPGRADES, "Unknown upgrade " + str(id))
+	upgrades[id] = true
+	var slots = sim.route_limit
+	var capacity = sim.capacity
+	sim.choose(chosen)
+	check(sim.choices.is_empty(), "Selection did not resume simulation")
+	if id == "storage": check(sim.capacity > capacity, "Storage upgrade ineffective")
+	if id == "route": check(sim.route_limit > slots, "Route upgrade ineffective")
+
+func play(mode: String, map_seed: int, n: int, gesture_frames: int):
+	var sim = Network.new(mode, map_seed, 0)
+	for i in n:
+		if i: select_upgrade(sim, i + map_seed)
+		advance_order(sim, gesture_frames)
+		if sim.lost() or sim.orders <= i: return
+	if mode in ["campaign", "daily", "weekly"]:
+		check(sim.won() and not sim.lost(), "Missing final victory: " + mode)
+	else:
+		check(not sim.won(), "Unexpected end of endless mode: " + mode)
+	if map_seed == 1: print(mode, ": ", sim.orders, " orders, score ", sim.score, ", efficiency ", sim.efficiency(), "%")
+
+func generation():
+	var maps = {}
+	var demand = {}
+	for value in range(1, 129):
+		var sim = Network.new("daily", value, 0)
+		var replay = Network.new("daily", value, 0)
+		check(sim.positions == replay.positions and sim.target == replay.target, "Unstable challenge seed")
+		check(sim.active.size() == 3 and sim.route_limit >= 2, "Unplayable starting network")
+		maps[str(sim.positions)] = true
+		demand[str(sim.target)] = true
+		for i in sim.positions:
+			var p = sim.positions[i]
+			check(Rect2(80, 340, 561, 611).has_point(p), "Building outside board: %s" % p)
+			for j in sim.positions:
+				if i >= j: continue
+				var sep = (sim.positions[j] - p).abs()
+				check(sep.x >= 176 or sep.y >= 182, "Overlapping hit targets, seed %s" % value)
+	check(maps.size() > 1, "All maps identical")
+	print("128 seeds: ", maps.size(), " layouts, ", demand.size(), " first-order variants")
+
+func routing():
+	var sim = Network.new("classic", 1, 0)
+	advance(sim, 600)
+	check(sim.elapsed == 0, "Planning should be free")
+	check(not sim.link(F.ORE, F.DEPOT) and not sim.link(F.BAR, F.GEAR), "Impossible link accepted")
+	check(sim.link(F.ORE, F.BAR), "Cannot send ore")
+	check(not sim.link(F.ORE, F.BAR), "Duplicate link")
+	for frame in 600:
+		if sim.pending(F.ORE, F.BAR) > 0: break
+		advance(sim, 1)
+	check(sim.pending(F.ORE, F.BAR) == 1, "Missing first shipment")
+	sim.unlink(F.ORE)
+	check(not sim.routes.has(F.ORE), "Unlink failed")
+	advance(sim, 360)
+	check(sim.stock[F.BAR][F.ORE] == 1, "In-flight delivery lost or duplicated")
+	sim.link(F.ORE, F.BAR)
+	advance(sim, 900)
+	check(sim.stock[F.BAR][F.ORE] == sim.capacity and sim.blocked(F.ORE), "Backpressure failed")
+	check(sim.count[F.BAR] == 0 and sim.score == 0, "Scored without a depot route")
+	sim.link(F.BAR, F.DEPOT)
+	advance_order(sim, 60)
+
+func deadlines():
+	for mode in ["classic", "hard", "calm"]:
+		var sim = Network.new(mode, 3, 0)
+		sim.link(F.ORE, F.BAR)
+		advance(sim, 7200)
+		if mode == "calm":
+			check(not sim.lost() and not sim.won(), "Calm mode timed out")
+		else:
+			check(sim.lost(), "Unfilled order did not fail: " + mode)
+			check(sim.extend() and not sim.lost(), "Reward failed to resume")
+			advance(sim, 1200)
+			check(sim.lost() and not sim.extend(), "Repeated reward")
+
+func disk_copy(sim):
+	var out = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	out.store_var(sim.snapshot())
+	out.close()
+	var src = FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var saved = src.get_var()
+	src.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+	var copy = Network.new()
+	check(copy.restore(saved), "Save rejected")
+	check(sim.snapshot() == copy.snapshot(), "Restored state differs from saved state")
+	return copy
+
+func persistence():
+	var sim = Network.new("weekly", 8821, 0)
+	check(not sim.restore({}), "Empty save accepted")
+	sim.link(F.ORE, F.BAR)
+	sim.link(F.BAR, F.DEPOT)
+	for frame in 600:
+		if not sim.cargo.is_empty(): break
+		advance(sim, 1)
+	check(not sim.cargo.is_empty(), "Save should contain moving cargo")
+	var restored = disk_copy(sim)
+	advance(sim, 3600)
+	advance(restored, 3600)
+	check(sim.snapshot() == restored.snapshot(), "Save diverges on wave transition")
+	check(not sim.choices.is_empty(), "Upgrade choices missing")
+	restored = disk_copy(sim)
+	for i in 3:
+		select_upgrade(sim, i)
+		select_upgrade(restored, i)
+		advance_order(sim, 60)
+		advance_order(restored, 60)
+		check(sim.snapshot() == restored.snapshot(), "Restored RNG, timers or inventory diverged")
+
+func _init():
+	var start = Time.get_ticks_usec()
+	generation()
+	routing()
+	deadlines()
+	persistence()
+	play("campaign", 1, 6, 60)
+	play("classic", 1, 7, 60)
+	play("calm", 1, 7, 72)
+	play("hard", 1, 6, 45)
+	play("weekly", 1, 9, 60)
+	for value in range(1, 17): play("daily", value, 6, 60)
+	check(upgrades.size() == UPGRADES.size(), "Missing upgrade coverage: %s" % str(upgrades))
+	var us_per_step = float(Time.get_ticks_usec() - start) / maxi(1, ticks)
+	print("QA: ", orders_played, " orders, ", ticks, " ticks, ", snappedf(us_per_step, 0.01), " us/tick including test overhead")
+	check(us_per_step < 1000, "Simulation exceeded 1 ms average on CI")
+	if failures == 0: print("NETWORK QA OK")
+	else: printerr("NETWORK QA FAILED: ", failures)
+	quit(0 if failures == 0 else 1)

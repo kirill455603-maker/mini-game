@@ -14,6 +14,11 @@ jobs:
           include-templates: false
       - run: godot --version
       - run: godot --headless --path game --script tests/factory_test.gd
+      - name: Play continuous networks
+        run: |
+          timeout 90 godot --headless --path game --script tests/network_test.gd 2>&1 | tee network.log
+          grep -q "^NETWORK QA OK" network.log
+          ! grep "ERROR:" network.log
       - name: Check scene, menus and first shift
         run: |
           timeout 45 xvfb-run -a godot --audio-driver Dummy --path game --script tests/smoke.gd 2>&1 | tee smoke.log
