@@ -30,8 +30,10 @@ func _init():
 	check(f.lost() and f.extend() and not f.lost(), "Reward")
 	for i in 600: f.step(0.03)
 	check(not f.extend(), "One reward")
-	for level in 32:
-		f = F.new(level)
+	for level in 46:
+		f = F.new(level if level < 32 else 7)
+		if level >= 32:
+			f.daily_order("2027-01-%02d" % (level-31))
 		for a in f.active:
 			for b in f.active:
 				if b != F.DEPOT and f.valid(a,b): f.link(a,b)

@@ -5,6 +5,8 @@ const SAVE = "user://shifts.cfg"
 var sim
 var pos := {}
 var stage := 0
+var daily := ""
+var today_best := {}
 var unlocked := 0
 var best := {}
 var mode := "play"
@@ -30,6 +32,7 @@ func _ready():
 	var config = ConfigFile.new()
 	if config.load(SAVE) == OK:
 		unlocked = maxi(0, int(config.get_value("game","level",0)))
+		today_best = config.get_value("game","today_best",{})
 		best = config.get_value("game","best",{})
 		sounds = config.get_value("game","sounds",true)
 		polar = config.get_value("game","polar",false)
@@ -59,7 +62,7 @@ func _layout():
 
 func save():
 	var config = ConfigFile.new()
-	for key in ["best","sounds","owned","polar"]:
+	for key in ["best","today_best","sounds","owned","polar"]:
 		config.set_value("game",key,get(key))
 	config.set_value("game","level",unlocked)
 	config.save(SAVE)
@@ -69,7 +72,8 @@ func sound(freq: int):
 		player.stream = effects[freq]
 		player.play()
 
-func start(level: int):
+func start(level: int, day := ""):
+	daily = day
 	stage = level
 	mode = "play"
 	speed = 1
@@ -78,6 +82,7 @@ func start(level: int):
 	flash = 0
 	message_time = 0
 	sim = F.new(stage)
+	if daily: sim.daily_order(daily)
 	sim.delivered.connect(_delivered)
 	pos = {0:Vector2(122,390),1:Vector2(122,644),2:Vector2(122,900),
 		3:Vector2(598,390),4:Vector2(598,644),5:Vector2(360,900),6:Vector2(360,495)}
@@ -88,6 +93,8 @@ func start(level: int):
 	elif stage == 3:
 		pos[6] = Vector2(380,805)
 		pos[4] = Vector2(598,690)
+	if daily and daily.hash()%2 == 0:
+		for i in pos: pos[i].x = 720 - pos[i].x
 	queue_redraw()
 
 func _delivered(k: int):
@@ -114,11 +121,16 @@ func _process(dt):
 			accumulator -= 1.0/60
 		if sim.won():
 			mode = "won"
+			print("Potok complete ",stage+1)
 			drag = -1
 			sound(880)
-			unlocked = maxi(unlocked,stage+1)
-			if not sim.bonus:
-				best[stage] = minf(best.get(stage,INF),sim.elapsed)
+			if daily:
+				if not sim.bonus:
+					today_best = {daily: minf(today_best.get(daily,INF),sim.elapsed)}
+			else:
+				unlocked = maxi(unlocked,stage+1)
+				if not sim.bonus:
+					best[stage] = minf(best.get(stage,INF),sim.elapsed)
 			save()
 		elif sim.lost():
 			drag = -1
@@ -131,7 +143,7 @@ func _notification(what):
 		if mode == "play":
 			drag = -1
 			mode = "pause"
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and not busy:
 		if mode == "pause": mode = "play"
 		elif mode == "play": mode = "pause"
 		elif mode in ["shop","levels"]: mode = "pause"
@@ -176,7 +188,9 @@ func act(key: String):
 	sound(420)
 	match key:
 		"pause","shop","levels","play": mode = key
-		"retry": start(stage)
+		"retry": start(stage,daily)
+		"daily": start(7,Time.get_date_string_from_system())
+		"return": start(unlocked)
 		"next": start(stage+1)
 		"speed": speed = 3-speed
 		"sound":
@@ -225,8 +239,8 @@ func _draw():
 	for x in range(24,720,32):
 		for y in range(296,1010,32):
 			draw_circle(Vector2(x,y),2,Color("3c5669") if polar else Color("27374a"))
-	label("СМЕНА  %02d" % (stage+1),Vector2(39,60),22,LIME,1)
-	label(title(stage),Vector2(37,111),40,PAPER,1,440)
+	label(daily if daily else "СМЕНА  %02d" % (stage+1),Vector2(39,60),22,LIME,1)
+	label("Заказ дня" if daily else title(stage),Vector2(37,111),40,PAPER,1,440)
 	button("pause",Rect2(595,43,88,88),"")
 	for x in [623,646]: box(Rect2(x,70,10,34),PAPER,4)
 	button("speed",Rect2(491,43,88,88),"×%d" % speed,speed==2)
@@ -241,7 +255,7 @@ func _draw():
 		icon(k,Vector2(x0+23,204),0.60 if compressed else 0.78)
 		var t = "%d/%d" % [sim.count[k], sim.target[k]]
 		if sim.target.size() == 1: t = "На склад     " + t
-		label(t,Vector2(x0+53,205),30,PAPER,1,w-64)
+		label(t,Vector2(x0+59,205),30,PAPER,1,w-69)
 		box(Rect2(x0+5,241,w-14,7),Color("435469"),4)
 		if sim.count[k]:
 			box(Rect2(x0+5,241,(w-14)*sim.count[k]/sim.target[k],7),COLORS[k],4)
@@ -318,12 +332,15 @@ func hints():
 	box(Rect2(36,1040,648,182),Color("1b293c"),28)
 	var heading = "КАК ИГРАТЬ" if stage < 8 else "ЭКСПРЕСС"
 	var info = F.LESSONS[stage] if stage < 8 else "Выполните все заказы до конца смены.\nКасанием переносите ускоритель."
+	if stage >= 6 and sim.count[5] == sim.target[5]:
+		heading = "РОБОТЫ ГОТОВЫ"
+		info = "Переключите нужные цеха на склад.\nСледите за счётчиками заказов вверху."
 	if sim.routes.is_empty() and sim.limit:
 		heading = "ВРЕМЯ ПОЙДЁТ С ПЕРВОЙ ЛИНИИ"
 	if stage < 2 and sim.routes.size() == sim.active.size()-1:
 		heading = "ЛИНИЯ ЗАПУЩЕНА"
 		info = "Груз уже в пути. Нажмите ×1 вверху,\nчтобы ускорить время вдвое."
-	if stage == 2 and sim.count[1]==3:
+	if stage == 2 and sim.count[1] == 3 and sim.routes.get(1) != 2:
 		heading = "СЛИТКИ ДОСТАВЛЕНЫ"
 		info = "Соедините слиток с шестернёй,\nа шестерню — со складом."
 	label(heading,Vector2(65,1081),21,LIME,1,590)
@@ -354,8 +371,11 @@ func overlay():
 			label("%.1f с   /   Линий проложено: %d" % [sim.elapsed,sim.moves],Vector2(360,615),26)
 			if won:
 				var record = "Рекорд  %.1f с" % best[stage] if stage in best else "С дополнительным временем"
+				if daily:
+					record = "Сегодня  %.1f с" % today_best[daily] if daily in today_best else "С дополнительным временем"
 				label(record,Vector2(360,674),25,LIME)
-				menu_button("next",744,"Далее  •  "+title(stage+1),true)
+				if daily: menu_button("return",744,"К обычным сменам",true)
+				else: menu_button("next",744,"Далее  •  "+title(stage+1),true)
 				menu_button("retry",864,"Улучшить время")
 			else:
 				menu_button("retry",675,"Повторить бесплатно",true,not busy)
@@ -369,7 +389,11 @@ func overlay():
 				var t = "%02d" % (i+1) if i<8 else "∞"
 				button(str(n),rect,t if n<=unlocked else "—",n==unlocked,n<=unlocked)
 				if n in best: label("%.1f с" % best[n],rect.get_center()+Vector2(0,31),17,INK if n==unlocked else LIME)
-			menu_button("pause",883,"Назад")
+			var today = Time.get_date_string_from_system()
+			var text = "Заказ дня" if unlocked >= 8 else "Заказ дня  •  после смены 8"
+			if today in today_best: text += "   %.1f с" % today_best[today]
+			menu_button("daily",826,text,unlocked>=8,unlocked>=8)
+			menu_button("pause",929,"Назад")
 		"shop":
 			icon(4,Vector2(360,508),1.9)
 			label("Тема «Полюс»",Vector2(360,604),33)

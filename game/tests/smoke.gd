@@ -12,6 +12,9 @@ func run():
 		for state in ["play","pause","levels","shop","lost","won"]:
 			game.mode = state
 			await process_frame
+	game.start(7,"2027-01-01")
+	await process_frame
+	assert(game.daily == "2027-01-01")
 	game.start(0)
 	for id in [0,1,1,6]:
 		var event = InputEventMouseButton.new()

@@ -6,7 +6,7 @@ jobs:
   godot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: chickensoft-games/setup-godot@v2
         with:
           version: 4.7.2
@@ -16,14 +16,14 @@ jobs:
       - run: godot --headless --path game --script tests/factory_test.gd
       - name: Check scene, menus and first shift
         run: |
-          timeout 45 godot --headless --path game --script tests/smoke.gd 2>&1 | tee smoke.log
+          timeout 45 xvfb-run -a godot --audio-driver Dummy --path game --script tests/smoke.gd 2>&1 | tee smoke.log
           grep -q "UI OK" smoke.log
           ! grep -E "ERROR|SCRIPT ERROR" smoke.log
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -31,7 +31,7 @@ jobs:
         with:
           gradle-version: '8.14.3'
       - run: gradle -p mobile assembleDebug --console=plain
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: potok-debug
           path: mobile/build/outputs/apk/debug/*.apk
@@ -48,7 +48,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: bash mobile/smoke.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: android-screen

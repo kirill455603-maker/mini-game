@@ -117,3 +117,11 @@ func step(dt: float):
 			progress[i] -= 1.0
 			for k in stock[i]: stock[i][k] -= 1
 			cargo.append({"a": i, "b": b, "t": 0.0})
+
+# Same order for all players on the same local calendar date.
+func daily_order(day: String):
+	var rng = RandomNumberGenerator.new()
+	rng.seed = day.hash()
+	target = {BOT:rng.randi_range(5,9), GEAR:rng.randi_range(2,5),
+		GLASS:rng.randi_range(3,6), BAR:rng.randi_range(2,4)}
+	limit = 21 + target[BOT]*2 + maxf(target[GLASS]*1.95,target[GEAR]*1.8)
