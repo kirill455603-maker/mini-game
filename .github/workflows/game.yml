@@ -53,3 +53,30 @@ jobs:
         with:
           name: android-screen
           path: screen.png
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+          include-templates: true
+      - run: |
+          mkdir -p build/web
+          godot --headless --path game --import
+          godot --headless --path game --export-release Web ../build/web/index.html
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mini-factory-web
+          path: build/web/
+      - run: |
+          pip install playwright
+          playwright install chromium
+          python -m http.server 8123 --directory build/web &
+          python ci/browser.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: phone-screen
+          path: phone.png
